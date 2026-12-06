@@ -100,6 +100,30 @@ class TestStandardCrosswalk(unittest.TestCase):
         _, _, candidates = self.service.expand_equivalents("NONEXISTENT99")
         self.assertEqual(candidates, ())
 
+    def test_trap22_cross_family_edge_never_merges_equivalence_class(self) -> None:
+        """TRAP-22: A weak cross-family edge cannot merge HSLA and carbon structural steel."""
+        snap, index = self.service.get_index(edition_id="GB1591-2018")
+        # Q355B -- Q235B (conf 0.72) exists in the dictionary, yet must not share a class.
+        self.assertIsNotNone(snap.get_grade("Q355B"))
+        self.assertIsNotNone(snap.get_grade("Q235B"))
+        self.assertEqual(index.canonical_of("Q355B"), "Q355B")
+        self.assertEqual(index.canonical_of("Q235B"), "Q235B")
+        q355b_cluster = index.cluster_of("Q355B")
+        q235b_cluster = index.cluster_of("Q235B")
+        assert q355b_cluster is not None and q235b_cluster is not None
+        self.assertNotEqual(q355b_cluster.cluster_id, q235b_cluster.cluster_id)
+        self.assertNotIn("Q235B", q355b_cluster.members)
+        self.assertNotIn("Q355B", q235b_cluster.members)
+
+        # The weak edge must still surface as a recall-only cross-family candidate.
+        _, _, candidates = self.service.expand_equivalents("Q355B", edition_id="GB1591-2018")
+        by_code = {c.code: c for c in candidates}
+        self.assertTrue(by_code["Q235B"].cross_family)
+        self.assertNotEqual(by_code["Q235B"].canonical_representative, "Q355B")
+        for member in ("Q355B", "S355JR", "A572Gr50", "SM490B"):
+            self.assertFalse(by_code[member].cross_family)
+            self.assertEqual(by_code[member].canonical_representative, "Q355B")
+
     def test_edition_specific_crosswalk_isolation(self) -> None:
         """Switching explicit edition_id reflects that edition's distinct crosswalk topology."""
         _, idx_2008 = self.service.get_index(edition_id="GB1591-2008")

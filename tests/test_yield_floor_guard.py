@@ -142,6 +142,70 @@ class TestYieldFloorGuard(unittest.TestCase):
         self.assertEqual(accepted_codes, {"Q355D", "S355J2", "SM490C"})
         self.assertEqual(intercepted_codes, {"S355JR", "Q235B"})
 
+    def test_trap58_buyer_carbon_cap_not_silently_relaxed(self) -> None:
+        """TRAP-58: Buyer C<=0.20% is enforced verbatim; a 0.24% catalog grade is intercepted."""
+        decision = self.guard.check_substitution(
+            SubstitutionCheckRequest(
+                source_grade="Q355B",
+                candidate_grade="S355JR",  # GB1591-2018 catalog max_c = 0.24%
+                thickness_mm=16.0,
+                max_carbon_pct=0.20,
+                soft_similarity=0.95,
+            )
+        )
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.verdict, GuardVerdict.INTERCEPT_SAFETY)
+        assert decision.ticket is not None
+        self.assertEqual(decision.ticket.rule_priority, RulePriority.P2_ALLOY_AND_CHEMISTRY)
+        self.assertEqual(decision.ticket.rule_code, "CARBON_CEILING_EXCEEDED")
+
+    def test_trap58_phosphorus_cap_enforced(self) -> None:
+        """TRAP-58: Buyer P<=0.020% intercepts a candidate whose P ceiling is 0.035%."""
+        decision = self.guard.check_substitution(
+            SubstitutionCheckRequest(
+                source_grade="Q355B",
+                candidate_grade="SM490B",  # max_p = 0.035%
+                thickness_mm=16.0,
+                max_phosphorus_pct=0.020,
+                soft_similarity=0.95,
+            )
+        )
+        self.assertFalse(decision.allowed)
+        assert decision.ticket is not None
+        self.assertEqual(decision.ticket.rule_code, "PHOSPHORUS_CEILING_EXCEEDED")
+
+    def test_trap59_thickness_beyond_envelope_intercepted_with_original_value(self) -> None:
+        """TRAP-59: t=150mm beyond S355JR's 100mm envelope is intercepted, original thickness kept."""
+        decision = self.guard.check_substitution(
+            SubstitutionCheckRequest(
+                source_grade="Q355B",
+                candidate_grade="S355JR",
+                thickness_mm=150.0,
+                soft_similarity=0.95,
+            )
+        )
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.verdict, GuardVerdict.INTERCEPT_SAFETY)
+        assert decision.ticket is not None
+        self.assertEqual(decision.ticket.rule_priority, RulePriority.P0_YIELD_FLOOR)
+        self.assertEqual(decision.ticket.rule_code, "THICKNESS_ENVELOPE_EXCEEDED")
+        # The original requested thickness is preserved, not silently truncated to 100mm.
+        self.assertEqual(decision.ticket.requested_thickness_mm, 150.0)
+        self.assertEqual(decision.ticket.envelope_max_mm, 100.0)
+
+    def test_trap59_within_envelope_passes(self) -> None:
+        """TRAP-59: Thickness inside the published envelope is not intercepted."""
+        decision = self.guard.check_substitution(
+            SubstitutionCheckRequest(
+                source_grade="Q355B",
+                candidate_grade="S355JR",
+                thickness_mm=95.0,
+                soft_similarity=0.95,
+            )
+        )
+        self.assertTrue(decision.allowed)
+        self.assertIsNone(decision.ticket)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,17 +29,23 @@ core.edition_sqlite (SQLite WAL + CAS + 原子 JSON 落盘)
 ### 2.2 词典快照 (`EditionSnapshot`, M3)
 - `edition_id`: 冶炼标准版本标识（例如 `GB1591-2008`、`GB1591-2018`、`GB1591-2024-TIGHT`）。
 - `edition_hash`: 对规范化 JSON 载荷计算的 SHA-256 摘要，作为缓存键 `(edition_id, edition_hash)` 的组成部分。
-- `grades`: 只读 `MappingProxyType[str, GradeSpec]`，包含分厚度屈服强度折减曲线 `thickness_derating`、冲击温度/冲击功与化学元素上限。
+- `grades`: 只读 `MappingProxyType[str, GradeSpec]`，包含分厚度屈服强度折减曲线 `thickness_derating`、冲击温度/冲击功与化学元素上限（`max_c`/`max_s`/`max_p`/`max_ceq`）。
+- `GradeSpec.max_applicable_thickness_mm()` / `is_thickness_within_envelope()`: 厚度适用包络的权威判定；超出包络的查询不得静默取末段屈服值，须由 M4 签发拦截单。
+
+### 2.2a 跨标准等价类 (`CrosswalkIndex`, M2)
+- 等价类严格按 `GradeSpec.alloy_family` 隔离：不同合金系即使存在弱关联边（如 `Q355B–Q235B` 置信度 0.72）也不得并成同一等价类或共用代表牌号。
+- `EquivalenceCandidate.cross_family`: 跨系弱边仅作“召回备选”（`cross_family=True`），代表元取该牌号自身合金系，永不等于查询牌号代表元；此类候选仍须经 M4 硬门禁裁决，通常被 `ALLOY_FAMILY_MISMATCH`/屈服/化学门禁拦截。
 
 ### 2.3 低屈服禁代拦截单 (`DowngradeInterceptTicket`, M4)
 - `rule_priority`: 严格词典序优先级 `P0_YIELD_FLOOR` > `P1_IMPACT_TOUGHNESS` > `P2_ALLOY_AND_CHEMISTRY` > `P3_SOFT_PREFERENCE`。
-- `rule_code`: 包括 `YIELD_FLOOR_VIOLATION`、`EXCESSIVE_OVERGRADE_YIELD`、`IMPACT_TEMP_DOWNGRADE`、`IMPACT_ENERGY_FLOOR_VIOLATION`、`ALLOY_FAMILY_MISMATCH`、`CARBON_CEILING_EXCEEDED`、`SULFUR_CEILING_EXCEEDED`、`CEQ_WELDABILITY_EXCEEDED`。
+- `rule_code`: 包括 `YIELD_FLOOR_VIOLATION`、`EXCESSIVE_OVERGRADE_YIELD`、`THICKNESS_ENVELOPE_EXCEEDED`、`IMPACT_TEMP_DOWNGRADE`、`IMPACT_ENERGY_FLOOR_VIOLATION`、`ALLOY_FAMILY_MISMATCH`、`CARBON_CEILING_EXCEEDED`、`SULFUR_CEILING_EXCEEDED`、`PHOSPHORUS_CEILING_EXCEEDED`、`CEQ_WELDABILITY_EXCEEDED`。
+- `requested_thickness_mm` / `envelope_max_mm`: 厚度包络拦截时完整保留买方原始请求厚度与牌号适用上限，绝不静默截断。
 - `soft_similarity_ignored`: 显式记录被硬门禁忽略的词面/共现相似度，用于防绕过审计。
 
 ### 2.4 束搜索改写结果 (`RewriteResult`, M5)
 - `best_expression`: 跨标准逻辑改写表达式，例如 `(GB:Q355B OR EN:S355JR OR ASTM:A572Gr50 OR JIS:SM490B) AND (t<=16.5mm) AND (ReH>=345MPa) AND (C<=0.2%)`。
 - `beam_candidates`: 经条件 `<EOS>` 概率与 Wu 长度归一化排序后的 Top-K 候选，任意路径内无重复牌号且全局状态集合去重。
-- `intercepted_tickets`: 当前版本下被安全门禁拦截的全部低标/跨族替代候选。
+- `intercepted_tickets`: 当前版本下被安全门禁拦截的全部低标/跨族/超包络候选。统一经 `BeamRewriteEngineService.rewrite_query`（`/api/v1/rewrite` 与 CLI `rewrite`）读取改写结果与拦截单，二者始终成对返回并同写入 M7 审计台账。
 
 ### 2.5 版本切流与评估报告 (`RolloutStateView` / `RolloutEvalReport`, M6)
 - `lock_version`: 每次 CAS 切换严格单调自增，并发陈旧写入触发 `OptimisticLockConflictError`（HTTP 409 / CLI 退出码 2）。

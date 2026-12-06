@@ -32,10 +32,11 @@ def evaluate_substitution(
 
     Hard safety gates are checked in strict lexicographic order:
       1. P2 Alloy family lock (carbon vs stainless vs pressure vessel cannot cross-substitute)
-      2. P0 Yield strength floor after thickness derating (no lower-yield substitution)
-      3. P1 Charpy V-notch impact temperature ceiling and minimum impact energy
-      4. P2 Chemistry caps (C, S, Ceq) from query or source grade specification
-      5. P3 Soft preference score (only computed after all hard gates pass)
+      2. P0 Thickness applicability envelope (no silent truncation beyond published max_mm)
+      3. P0 Yield strength floor after thickness derating (no lower-yield substitution)
+      4. P1 Charpy V-notch impact temperature ceiling and minimum impact energy
+      5. P2 Chemistry caps (C, S, P, Ceq) from buyer query or source grade specification
+      6. P3 Soft preference score (only computed after all hard gates pass)
     """
     src_spec = snapshot.get_grade(request.source_grade)
     cand_spec = snapshot.get_grade(request.candidate_grade)
@@ -76,6 +77,48 @@ def evaluate_substitution(
     eff_src_yield = src_spec.yield_at_thickness(request.thickness_mm)
     eff_cand_yield = cand_spec.yield_at_thickness(request.thickness_mm)
     rules = snapshot.safety_rules
+
+    # Gate 0 (Hard P0): Thickness applicability envelope. A requested thickness beyond the
+    # candidate grade's published derating envelope means the yield value is extrapolated;
+    # it must be intercepted (with original thickness retained) instead of silently truncated.
+    if not cand_spec.is_thickness_within_envelope(request.thickness_mm):
+        envelope = cand_spec.max_applicable_thickness_mm()
+        ticket = DowngradeInterceptTicket(
+            ticket_id=_make_ticket_id(
+                snapshot.edition_id,
+                src_spec.code,
+                cand_spec.code,
+                "THICKNESS_ENVELOPE_EXCEEDED",
+            ),
+            edition_id=snapshot.edition_id,
+            source_grade=src_spec.code,
+            candidate_grade=cand_spec.code,
+            rule_priority=RulePriority.P0_YIELD_FLOOR,
+            rule_code="THICKNESS_ENVELOPE_EXCEEDED",
+            reason=(
+                f"Thickness envelope exceeded: requested t={request.thickness_mm:g}mm "
+                f"exceeds {cand_spec.code} applicability ceiling of {envelope:g}mm"
+            ),
+            source_yield_mpa=eff_src_yield,
+            candidate_yield_mpa=eff_cand_yield,
+            yield_deficit_mpa=0.0,
+            thickness_mm=request.thickness_mm,
+            soft_similarity_ignored=request.soft_similarity,
+            requested_thickness_mm=request.thickness_mm,
+            envelope_max_mm=envelope,
+        )
+        return GuardDecision(
+            verdict=GuardVerdict.INTERCEPT_SAFETY,
+            allowed=False,
+            edition_id=snapshot.edition_id,
+            source_grade=src_spec.code,
+            candidate_grade=cand_spec.code,
+            effective_source_yield_mpa=eff_src_yield,
+            effective_candidate_yield_mpa=eff_cand_yield,
+            soft_preference_score=0.0,
+            ticket=ticket,
+            notes=("hard_gate_thickness_envelope",),
+        )
 
     # Gate 1 (Hard): Alloy family isolation (e.g., stainless cannot be substituted by carbon steel).
     require_same_family = bool(rules.get("require_same_alloy_family", True))
@@ -342,9 +385,15 @@ def _check_chemistry_caps(
 ) -> tuple[str, str] | None:
     s_margin = float(rules.get("max_sulfur_tolerance_margin", 0.005)) if hasattr(rules, "get") else 0.005
     ceq_margin = float(rules.get("max_ceq_tolerance_margin", 0.02)) if hasattr(rules, "get") else 0.02
+    is_substitute = cand_spec.code != src_spec.code
 
-    if request.max_carbon_pct is not None and request.max_carbon_pct >= 0.0:
-        if cand_spec.max_c > request.max_carbon_pct + 0.04 + 1e-9:
+    # Buyer-declared carbon/phosphorus ceilings are honoured verbatim: no implicit "+0.04"
+    # relaxation. They bind every *substitute* grade; the queried source grade itself is
+    # carried through with the buyer's ceiling as an explicit constraint clause in the
+    # rewrite expression. Substitute grades whose catalog ceiling cannot meet the cap are
+    # intercepted instead of quietly widened.
+    if is_substitute and request.max_carbon_pct is not None and request.max_carbon_pct >= 0.0:
+        if cand_spec.max_c > request.max_carbon_pct + 1e-9:
             return (
                 "CARBON_CEILING_EXCEEDED",
                 f"Candidate {cand_spec.code} max C={cand_spec.max_c:.3f}% exceeds buyer cap {request.max_carbon_pct:.3f}%",
@@ -355,7 +404,13 @@ def _check_chemistry_caps(
                 "SULFUR_CEILING_EXCEEDED",
                 f"Candidate {cand_spec.code} max S={cand_spec.max_s:.3f}% exceeds buyer cap {request.max_sulfur_pct:.3f}%",
             )
-    if request.max_ceq_pct is not None and request.max_ceq_pct >= 0.0:
+    if is_substitute and request.max_phosphorus_pct is not None and request.max_phosphorus_pct >= 0.0:
+        if cand_spec.max_p > request.max_phosphorus_pct + 1e-9:
+            return (
+                "PHOSPHORUS_CEILING_EXCEEDED",
+                f"Candidate {cand_spec.code} max P={cand_spec.max_p:.3f}% exceeds buyer cap {request.max_phosphorus_pct:.3f}%",
+            )
+    if is_substitute and request.max_ceq_pct is not None and request.max_ceq_pct >= 0.0:
         if cand_spec.max_ceq > request.max_ceq_pct + ceq_margin + 1e-9:
             return (
                 "CEQ_WELDABILITY_EXCEEDED",

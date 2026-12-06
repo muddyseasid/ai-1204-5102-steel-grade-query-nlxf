@@ -54,7 +54,7 @@ class YieldFloorGuardService:
         thickness_mm = lexer_result.governing_thickness_mm() if lexer_result is not None else None
         req_temp = lexer_result.governing_impact_temp_c() if lexer_result is not None else None
         req_joules = lexer_result.governing_impact_joules() if lexer_result is not None else None
-        max_c, max_s, max_ceq = _extract_chemistry_caps(lexer_result)
+        max_c, max_s, max_p, max_ceq = _extract_chemistry_caps(lexer_result)
 
         accepted: list[GuardDecision] = []
         tickets: list[DowngradeInterceptTicket] = []
@@ -67,6 +67,7 @@ class YieldFloorGuardService:
                 required_impact_joules=req_joules,
                 max_carbon_pct=max_c,
                 max_sulfur_pct=max_s,
+                max_phosphorus_pct=max_p,
                 max_ceq_pct=max_ceq,
                 soft_similarity=soft_sim,
                 edition_id=active_snap.edition_id,
@@ -84,11 +85,12 @@ class YieldFloorGuardService:
 
 def _extract_chemistry_caps(
     lexer_result: LexerResult | None,
-) -> tuple[float | None, float | None, float | None]:
+) -> tuple[float | None, float | None, float | None, float | None]:
     if lexer_result is None:
-        return (None, None, None)
+        return (None, None, None, None)
     max_c: float | None = None
     max_s: float | None = None
+    max_p: float | None = None
     max_ceq: float | None = None
     for item in lexer_result.chemistry_limits:
         if not item.is_valid or item.operator not in {"<=", "<", "="}:
@@ -97,6 +99,8 @@ def _extract_chemistry_caps(
             max_c = item.limit_pct if max_c is None else min(max_c, item.limit_pct)
         elif item.element == "S":
             max_s = item.limit_pct if max_s is None else min(max_s, item.limit_pct)
+        elif item.element == "P":
+            max_p = item.limit_pct if max_p is None else min(max_p, item.limit_pct)
         elif item.element == "Ceq":
             max_ceq = item.limit_pct if max_ceq is None else min(max_ceq, item.limit_pct)
-    return (max_c, max_s, max_ceq)
+    return (max_c, max_s, max_p, max_ceq)

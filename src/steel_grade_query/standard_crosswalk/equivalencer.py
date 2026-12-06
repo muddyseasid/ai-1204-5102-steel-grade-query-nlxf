@@ -92,7 +92,15 @@ def build_crosswalk_index(
     snapshot: EditionSnapshot,
     edges_override: tuple[CrosswalkEdgeSpec, ...] | None = None,
 ) -> CrosswalkIndex:
-    """Build an order-independent CrosswalkIndex from an EditionSnapshot."""
+    """Build an order-independent CrosswalkIndex from an EditionSnapshot.
+
+    Equivalence classes are alloy-family scoped: a cross-family edge (for example the
+    weak ``Q355B -- Q235B`` recall edge) must never merge HSLA structural steel and
+    plain carbon structural steel into one canonical representative. Those edges still
+    survive as recall-only alternatives (see :func:`expand_weighted_candidates`) where the
+    yield/chemistry guard can intercept them, but they cannot define a shared equivalence
+    class or representative grade.
+    """
     all_codes = sorted(snapshot.grades.keys())
     dsu = DeterministicUnionFind(all_codes)
     active_edges = edges_override if edges_override is not None else snapshot.edges
@@ -103,6 +111,8 @@ def build_crosswalk_index(
             (min(edge.src, edge.dst), max(edge.src, edge.dst))
             for edge in active_edges
             if edge.src in snapshot.grades and edge.dst in snapshot.grades
+            # Family isolation: different alloy systems are never unioned, even weakly.
+            and snapshot.grades[edge.src].alloy_family == snapshot.grades[edge.dst].alloy_family
         )
     )
     for left, right in canonical_edges:
@@ -146,8 +156,15 @@ def expand_weighted_candidates(
     source_code: str,
     snapshot: EditionSnapshot,
     index: CrosswalkIndex,
+    include_cross_family: bool = True,
 ) -> tuple[EquivalenceCandidate, ...]:
-    """Traverse the undirected crosswalk graph from source_code with deterministic BFS scoring."""
+    """Traverse the undirected crosswalk graph from source_code with deterministic BFS scoring.
+
+    In-family members are the true equivalence class. When ``include_cross_family`` is set,
+    other alloy families reachable through weak cross-family edges are also surfaced as
+    recall-only ``cross_family=True`` candidates. They broaden the net for the guard to
+    judge (and often intercept), but never enter the equivalence class or representative.
+    """
     if source_code not in snapshot.grades:
         return ()
     cluster = index.cluster_of(source_code)
@@ -162,7 +179,9 @@ def expand_weighted_candidates(
     for node in adjacency:
         adjacency[node].sort(key=lambda item: (item[0], -item[1], -item[2]))
 
-    # Best (hop_distance, -confidence, -pmi) per reachable node inside the equivalence class.
+    # Best (hop_distance, -confidence, -pmi) per reachable node. The same BFS reaches both
+    # the in-family equivalence class and cross-family recall nodes; only the former are
+    # reported as class members.
     best: dict[str, tuple[int, float, float]] = {source_code: (0, 1.0, 3.5)}
     queue: deque[tuple[str, int, float, float]] = deque([(source_code, 0, 1.0, 3.5)])
 
@@ -180,6 +199,8 @@ def expand_weighted_candidates(
                 best[nbr] = (next_dist, next_conf, next_pmi)
                 queue.append((nbr, next_dist, next_conf, next_pmi))
 
+    cluster_codes = set(cluster.members)
+    source_family = snapshot.grades[source_code].alloy_family
     candidates: list[EquivalenceCandidate] = []
     for member in cluster.members:
         spec = snapshot.grades[member]
@@ -193,8 +214,35 @@ def expand_weighted_candidates(
                 hop_distance=hop,
                 path_confidence=path_conf,
                 edge_pmi=path_pmi,
+                cross_family=False,
             )
         )
 
-    candidates.sort(key=lambda c: (c.hop_distance, -round(c.path_confidence, 6), c.code))
+    if include_cross_family:
+        # Recall-only cross-family alternatives: reachable weak links whose family differs from
+        # the queried grade. Representative is that grade's own family cluster, never the
+        # queried grade's cluster, so a different alloy system cannot be presented as "the same".
+        for code in sorted(best):
+            if code in cluster_codes:
+                continue
+            spec = snapshot.grades.get(code)
+            if spec is None or spec.alloy_family == source_family:
+                continue
+            hop, path_conf, path_pmi = best[code]
+            candidates.append(
+                EquivalenceCandidate(
+                    code=code,
+                    standard=spec.standard,
+                    alloy_family=spec.alloy_family,
+                    canonical_representative=index.canonical_of(code) or code,
+                    hop_distance=hop,
+                    path_confidence=path_conf,
+                    edge_pmi=path_pmi,
+                    cross_family=True,
+                )
+            )
+
+    candidates.sort(
+        key=lambda c: (c.cross_family, c.hop_distance, -round(c.path_confidence, 6), c.code)
+    )
     return tuple(candidates)

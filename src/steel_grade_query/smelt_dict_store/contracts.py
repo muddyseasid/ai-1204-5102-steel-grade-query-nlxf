@@ -36,8 +36,30 @@ class GradeSpec:
     thickness_derating: tuple[ThicknessYieldPoint, ...]
     mill_availability: float = 0.9
 
+    def max_applicable_thickness_mm(self) -> float | None:
+        """Return the upper bound of the grade's documented thickness envelope.
+
+        ``None`` means the dictionary publishes no explicit thickness envelope and the
+        grade must not be rejected solely on thickness grounds.
+        """
+        if not self.thickness_derating:
+            return None
+        return max(point.max_mm for point in self.thickness_derating)
+
+    def is_thickness_within_envelope(self, thickness_mm: float | None) -> bool:
+        """Return whether the requested thickness is inside the grade's applicability envelope."""
+        envelope = self.max_applicable_thickness_mm()
+        if thickness_mm is None or envelope is None:
+            return True
+        return float(thickness_mm) <= envelope + 1e-9
+
     def yield_at_thickness(self, thickness_mm: float | None) -> float:
-        """Compute minimum yield strength (MPa) after applying thickness derating."""
+        """Compute minimum yield strength (MPa) after applying thickness derating.
+
+        Callers performing applicability checks must consult
+        :meth:`is_thickness_within_envelope` first: values beyond the published envelope
+        are extrapolated here and must never be silently accepted as production-grade.
+        """
         if thickness_mm is None or not self.thickness_derating:
             return self.yield_mpa
         ordered = sorted(self.thickness_derating, key=lambda pt: pt.max_mm)

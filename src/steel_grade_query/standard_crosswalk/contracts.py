@@ -17,6 +17,7 @@ class EquivalenceCandidate:
     hop_distance: int
     path_confidence: float
     edge_pmi: float
+    cross_family: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -27,6 +28,7 @@ class EquivalenceCandidate:
             "hop_distance": self.hop_distance,
             "path_confidence": round(self.path_confidence, 4),
             "edge_pmi": round(self.edge_pmi, 4),
+            "cross_family": self.cross_family,
         }
 
 

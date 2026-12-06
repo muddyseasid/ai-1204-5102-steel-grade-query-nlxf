@@ -225,6 +225,33 @@ class TestEndToEndWorkflow(unittest.TestCase):
         self.assertIn("S355JR", tickets_by_cand)
         self.assertEqual(tickets_by_cand["S355JR"].rule_code, "IMPACT_ENERGY_FLOOR_VIOLATION")
 
+    def test_rewrite_entry_surfaces_thickness_intercept_ticket(self) -> None:
+        """Unified rewrite entry returns envelope intercept tickets with original thickness preserved."""
+        bundle = build_service_bundle(db_path=self.db_path, initial_edition_id="GB1591-2018")
+        res = bundle.rewriter.rewrite_query("Q355B t=150mm", query_id="T-150")
+        self.assertEqual(res.accepted_grades, ())
+        self.assertEqual(res.best_expression, "")
+        self.assertIn("all_candidates_intercepted_by_safety_guard", res.warnings)
+        envelope_tickets = [
+            t for t in res.intercepted_tickets if t.rule_code == "THICKNESS_ENVELOPE_EXCEEDED"
+        ]
+        self.assertGreater(len(envelope_tickets), 0)
+        for ticket in envelope_tickets:
+            self.assertEqual(ticket.requested_thickness_mm, 150.0)
+            self.assertIsNotNone(ticket.envelope_max_mm)
+            self.assertNotEqual(ticket.thickness_mm, ticket.envelope_max_mm)
+
+    def test_rewrite_entry_keeps_cross_family_members_out_of_equivalence_class(self) -> None:
+        """Cross-family recall is intercepted by the guard and never merged into the canonical class."""
+        bundle = build_service_bundle(db_path=self.db_path, initial_edition_id="GB1591-2018")
+        _, index, _ = bundle.crosswalk.expand_equivalents("Q355B")
+        cluster = index.cluster_of("Q355B")
+        assert cluster is not None
+        self.assertNotIn("Q235B", cluster.members)
+        res = bundle.rewriter.rewrite_query("低合金中厚板 Q355B δ=16±0.5mm")
+        self.assertNotIn("Q235B", res.accepted_grades)
+        self.assertIn("Q235B", {t.candidate_grade for t in res.intercepted_tickets})
+
 
 if __name__ == "__main__":
     unittest.main()

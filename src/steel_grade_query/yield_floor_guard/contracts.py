@@ -36,6 +36,7 @@ class SubstitutionCheckRequest:
     required_impact_joules: float | None = None
     max_carbon_pct: float | None = None
     max_sulfur_pct: float | None = None
+    max_phosphorus_pct: float | None = None
     max_ceq_pct: float | None = None
     soft_similarity: float = 0.0
     edition_id: str | None = None
@@ -57,6 +58,8 @@ class DowngradeInterceptTicket:
     yield_deficit_mpa: float
     thickness_mm: float | None
     soft_similarity_ignored: float
+    requested_thickness_mm: float | None = None
+    envelope_max_mm: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -72,6 +75,8 @@ class DowngradeInterceptTicket:
             "yield_deficit_mpa": round(self.yield_deficit_mpa, 2),
             "thickness_mm": self.thickness_mm,
             "soft_similarity_ignored": round(self.soft_similarity_ignored, 4),
+            "requested_thickness_mm": self.requested_thickness_mm,
+            "envelope_max_mm": self.envelope_max_mm,
         }
 
 

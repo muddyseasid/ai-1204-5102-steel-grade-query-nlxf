@@ -109,11 +109,16 @@ class BeamRewriteEngineService:
 
         # Include any additional grades explicitly mentioned in query (e.g. downgrade attempt
         # "Q355B 替换 Q235B" or cross-family "SUS304 混配 Q355B") so yield_floor_guard inspects them!
+        # Cross-family recall candidates are also routed through the guard so a low-yield/high-carbon
+        # alternative is always intercepted and surfaced, never silently merged into the answer set.
         candidate_pairs: dict[str, float] = {
             cand.code: cand.path_confidence for cand in raw_candidates
         }
         pmi_by_code: dict[str, float] = {
             cand.code: cand.edge_pmi for cand in raw_candidates
+        }
+        cross_family_codes: set[str] = {
+            cand.code for cand in raw_candidates if cand.cross_family
         }
         for extra_grade in lexer_result.grade_mentions[1:]:
             if extra_grade not in candidate_pairs:
@@ -153,6 +158,10 @@ class BeamRewriteEngineService:
             standard_by_grade[dec.candidate_grade] = spec.standard if spec else "STD"
             pmi_val = pmi_by_code.get(dec.candidate_grade, 1.5)
             candidate_logits[dec.candidate_grade] = 1.6 * dec.soft_preference_score + 0.45 * pmi_val
+            if dec.candidate_grade in cross_family_codes:
+                warnings.append(
+                    f"cross_family_recall_candidate_requires_review:{dec.candidate_grade}"
+                )
 
         constraint_clauses = _build_constraint_clauses(lexer_result, snapshot, primary_grade)
         # Ensure primary_grade itself passed safety gates before seeding beam from it.

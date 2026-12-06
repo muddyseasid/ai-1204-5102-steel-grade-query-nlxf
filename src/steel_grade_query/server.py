@@ -197,6 +197,26 @@ class SteelQueryRequestHandler(BaseHTTPRequestHandler):
                         if body.get("required_impact_joules") is not None
                         else None
                     ),
+                    max_carbon_pct=(
+                        float(body["max_carbon_pct"])
+                        if body.get("max_carbon_pct") is not None
+                        else None
+                    ),
+                    max_sulfur_pct=(
+                        float(body["max_sulfur_pct"])
+                        if body.get("max_sulfur_pct") is not None
+                        else None
+                    ),
+                    max_phosphorus_pct=(
+                        float(body["max_phosphorus_pct"])
+                        if body.get("max_phosphorus_pct") is not None
+                        else None
+                    ),
+                    max_ceq_pct=(
+                        float(body["max_ceq_pct"])
+                        if body.get("max_ceq_pct") is not None
+                        else None
+                    ),
                     soft_similarity=float(body.get("soft_similarity", 0.0)),
                     edition_id=body.get("edition_id"),
                 )
